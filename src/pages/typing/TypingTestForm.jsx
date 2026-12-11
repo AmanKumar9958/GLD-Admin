@@ -29,7 +29,7 @@ const QUICK_PRESETS = [
     duration_minutes: 10,
     exam_mode: 'exam_strict',
     allow_backspace: true,
-    highlight_live_errors: false,
+    highlight_live_errors: true,
     strict_ssc_mistakes: true,
     target_wpm: 35,
     target_kdph: 10500,
@@ -80,7 +80,7 @@ export const TypingTestForm = () => {
     duration_minutes: 10,
     exam_mode: 'exam_strict',
     allow_backspace: true,
-    highlight_live_errors: false,
+    highlight_live_errors: true,
     strict_ssc_mistakes: true,
     target_wpm: 35,
     target_kdph: 10500,
@@ -332,7 +332,7 @@ export const TypingTestForm = () => {
             placeholder="Paste or type the exact passage candidates must type... Extra spaces/newlines are automatically normalized."
             className="w-full rounded-lg border border-gray-300 p-3.5 font-mono text-sm leading-relaxed focus:border-gray-900 focus:outline-none"
           />
-          <p className="text-xs text-gray-500">
+          <p className="text-xs font-medium text-red-600">
             Tip: For a {formData.duration_minutes}-minute test targeting {formData.target_wpm} WPM, include at least{' '}
             <strong>{Math.round(Number(formData.duration_minutes || 1) * Number(formData.target_wpm || 35) * 1.25)}</strong>{' '}
             words (~{Math.round(Number(formData.duration_minutes || 1) * Number(formData.target_wpm || 35) * 5 * 1.25)} characters)
@@ -406,7 +406,16 @@ export const TypingTestForm = () => {
               <Label className="text-xs font-semibold text-gray-700 block mb-1.5">Exam Arena Mode</Label>
               <select
                 value={formData.exam_mode}
-                onChange={(e) => setFormData({ ...formData, exam_mode: e.target.value })}
+                onChange={(e) => {
+                  const nextMode = e.target.value
+                  setFormData((prev) => ({
+                    ...prev,
+                    exam_mode: nextMode,
+                    ...(nextMode === 'practice'
+                      ? { highlight_live_errors: true }
+                      : {}),
+                  }))
+                }}
                 className="w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm"
               >
                 <option value="exam_strict">Strict Exam Mode (SSC / Court simulation)</option>
@@ -429,8 +438,8 @@ export const TypingTestForm = () => {
 
             <div className="flex items-center justify-between p-3.5 rounded-lg border border-gray-200 bg-gray-50/50">
               <div>
-                <div className="text-sm font-semibold text-gray-900">Highlight Live Errors</div>
-                <div className="text-xs text-gray-500">Uncheck for blind SSC exam simulation</div>
+                <div className="text-sm font-semibold text-gray-900">Highlight Live Errors (MonkeyType Style)</div>
+                <div className="text-xs text-gray-500">Show red characters &amp; underlines while typing; uncheck only for blind exams</div>
               </div>
               <input
                 type="checkbox"
