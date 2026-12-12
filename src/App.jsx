@@ -16,6 +16,7 @@ import { TestAttempts } from './pages/tests/TestAttempts'
 import { TypingTestList } from './pages/typing/TypingTestList'
 import { TypingTestForm } from './pages/typing/TypingTestForm'
 import { TypingTestAttempts } from './pages/typing/TypingTestAttempts'
+import { StudyMaterialManager } from './pages/materials/StudyMaterialManager'
 
 const App = () => {
   return (
@@ -45,6 +46,7 @@ const App = () => {
             <Route path="typing-tests/new" element={<TypingTestForm />} />
             <Route path="typing-tests/:id/edit" element={<TypingTestForm />} />
             <Route path="typing-tests/:id/attempts" element={<TypingTestAttempts />} />
+            <Route path="study-material" element={<StudyMaterialManager />} />
             <Route path="students" element={<Students />} />
             <Route path="settings" element={<Settings />} />
           </Route>

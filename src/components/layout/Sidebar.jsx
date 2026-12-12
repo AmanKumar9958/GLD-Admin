@@ -1,4 +1,4 @@
-import { BookOpen, Home, Settings, Users, ClipboardList, Keyboard, Globe, ExternalLink } from 'lucide-react'
+import { BookOpen, Home, Settings, Users, ClipboardList, Keyboard, FolderOpen, Globe, ExternalLink } from 'lucide-react'
 import { NavLink } from 'react-router-dom'
 import { cn } from '../../lib/utils'
 
@@ -7,6 +7,7 @@ const links = [
   { to: '/courses', label: 'Courses', icon: BookOpen },
   { to: '/tests', label: 'Tests', icon: ClipboardList },
   { to: '/typing-tests', label: 'Typing Tests', icon: Keyboard },
+  { to: '/study-material', label: 'Study Material', icon: FolderOpen },
   { to: '/students', label: 'Students', icon: Users },
   { to: '/settings', label: 'Settings', icon: Settings },
 ]
