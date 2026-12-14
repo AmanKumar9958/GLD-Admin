@@ -71,6 +71,9 @@ export const QuestionManager = () => {
   const [showCustomSectionModal, setShowCustomSectionModal] = useState(false)
   const [isUploadingImage, setIsUploadingImage] = useState(false)
   const fileInputRef = useRef(null)
+  const [uploadingOptionIdx, setUploadingOptionIdx] = useState(null)
+  const pendingOptionIdxRef = useRef(null)
+  const optionFileInputRef = useRef(null)
 
   const getDraftKey = (testId) => 'gld_questions_draft_' + testId;
 
@@ -151,6 +154,7 @@ export const QuestionManager = () => {
     question_text: '',
     question_image_url: '',
     options: ['', '', '', ''],
+    option_images: ['', '', '', ''],
     correct_option_index: 0,
     explanation: '',
     positive_marks: pos,
@@ -220,25 +224,31 @@ export const QuestionManager = () => {
     updateCurrentQuestion('question_image_url', cleanImageUrl(val))
   }
 
-  const handleImageFileUpload = async (e) => {
-    const file = e.target.files?.[0]
-    if (!file) return
-
+  const validateImageFile = async (file) => {
+    if (!file) return false
     if (!file.type.startsWith('image/')) {
       await modal.alert({
         title: 'Invalid File',
         message: 'Please select an image file (PNG, JPG, JPEG, WEBP, SVG).',
         variant: 'warning',
       })
-      return
+      return false
     }
-
     if (file.size > 8 * 1024 * 1024) {
       await modal.alert({
         title: 'File Too Large',
         message: 'Image size should be less than 8MB.',
         variant: 'warning',
       })
+      return false
+    }
+    return true
+  }
+
+  const handleImageFileUpload = async (e) => {
+    const file = e.target.files?.[0]
+    if (!(await validateImageFile(file))) {
+      if (fileInputRef.current) fileInputRef.current.value = ''
       return
     }
 
@@ -259,12 +269,53 @@ export const QuestionManager = () => {
     }
   }
 
-  // Update specific option
+  // Update specific option text
   const updateOptionText = (optIdx, text) => {
     if (!currentQuestion) return
     const newOptions = [...(currentQuestion.options || ['', '', '', ''])]
+    while (newOptions.length < 4) newOptions.push('')
     newOptions[optIdx] = text
     updateCurrentQuestion('options', newOptions)
+  }
+
+  // Update specific option image URL
+  const updateOptionImage = (optIdx, url) => {
+    if (!currentQuestion) return
+    const newOptImages = [...(currentQuestion.option_images || ['', '', '', ''])]
+    while (newOptImages.length < 4) newOptImages.push('')
+    newOptImages[optIdx] = url
+    updateCurrentQuestion('option_images', newOptImages)
+  }
+
+  const triggerOptionImageUpload = (optIdx) => {
+    pendingOptionIdxRef.current = optIdx
+    optionFileInputRef.current?.click()
+  }
+
+  const handleOptionImageFileUpload = async (e) => {
+    const optIdx = pendingOptionIdxRef.current
+    const file = e.target.files?.[0]
+    if (optIdx === null || optIdx === undefined || !(await validateImageFile(file))) {
+      if (optionFileInputRef.current) optionFileInputRef.current.value = ''
+      return
+    }
+
+    try {
+      setUploadingOptionIdx(optIdx)
+      const uploadedUrl = await uploadQuestionDiagram(file)
+      updateOptionImage(optIdx, uploadedUrl)
+    } catch (err) {
+      console.error('Failed to upload option image:', err)
+      await modal.alert({
+        title: 'Upload Failed',
+        message: err.message || 'Failed to upload option image. Please try again or paste an image link.',
+        variant: 'danger',
+      })
+    } finally {
+      setUploadingOptionIdx(null)
+      pendingOptionIdxRef.current = null
+      if (optionFileInputRef.current) optionFileInputRef.current.value = ''
+    }
   }
 
   // Add Question
@@ -289,6 +340,8 @@ export const QuestionManager = () => {
     const dup = {
       ...currentQuestion,
       id: 'new_' + Date.now(),
+      options: [...(currentQuestion.options || ['', '', '', ''])],
+      option_images: [...(currentQuestion.option_images || ['', '', '', ''])],
       order_index: questions.length + 1,
     }
     setQuestions((prev) => [...prev, dup])
@@ -341,17 +394,21 @@ export const QuestionManager = () => {
 
   // Save All Questions
   const handleSaveAll = async () => {
-    // Validate that questions have text and options
+    // Validate that questions have text or diagram, and each option has text or image
     for (let i = 0; i < questions.length; i++) {
       const q = questions[i]
-      if (!q.question_text.trim()) {
-        await modal.alert({ title: 'Missing Question Text', message: `Question #${i + 1} has empty question text. Please fill it before saving.`, variant: 'warning' })
+      if (!String(q.question_text || '').trim() && !String(q.question_image_url || '').trim()) {
+        await modal.alert({ title: 'Missing Question Content', message: `Question #${i + 1} needs question text or a diagram image before saving.`, variant: 'warning' })
         setSelectedIndex(i)
         return
       }
-      const hasEmptyOpt = (q.options || []).some((opt) => !String(opt).trim())
+      const hasEmptyOpt = [0, 1, 2, 3].some(
+        (idx) =>
+          !String(q.options?.[idx] || '').trim() &&
+          !String(q.option_images?.[idx] || '').trim()
+      )
       if (hasEmptyOpt) {
-        await modal.alert({ title: 'Incomplete Options', message: `Question #${i + 1} has one or more empty options. Please fill all 4 options.`, variant: 'warning' })
+        await modal.alert({ title: 'Incomplete Options', message: `Question #${i + 1} has one or more empty options. Enter text or attach an image for all 4 options.`, variant: 'warning' })
         setSelectedIndex(i)
         return
       }
@@ -387,18 +444,37 @@ export const QuestionManager = () => {
       if (bulkText.trim().startsWith('[') && bulkText.trim().endsWith(']')) {
         const parsed = JSON.parse(bulkText)
         if (Array.isArray(parsed) && parsed.length > 0) {
-          const formatted = parsed.map((item, idx) => ({
-            id: 'new_' + Date.now() + '_' + idx,
-            section_name: item.section || item.section_name || DEFAULT_SECTIONS[0],
-            question_text: item.question || item.question_text || '',
-            question_image_url: cleanImageUrl(item.question_image_url || item.image_url || item.image || item.diagram || ''),
-            options: item.options || ['', '', '', ''],
-            correct_option_index: Number(item.correct_index ?? item.correct_option_index ?? 0),
-            explanation: item.explanation || '',
-            positive_marks: Number(item.positive_marks ?? test?.positive_marks ?? 1),
-            negative_marks: Number(item.negative_marks ?? test?.negative_marks ?? 0.25),
-            order_index: questions.length + idx + 1,
-          }))
+          const formatted = parsed.map((item, idx) => {
+            const rawOpts = Array.isArray(item.options) ? item.options : ['', '', '', '']
+            const rawOptImgs = Array.isArray(item.option_images || item.optionImages)
+              ? item.option_images || item.optionImages
+              : ['', '', '', '']
+            const optTexts = [0, 1, 2, 3].map((i) =>
+              typeof rawOpts[i] === 'object' && rawOpts[i] !== null
+                ? String(rawOpts[i].text || rawOpts[i].label || '')
+                : String(rawOpts[i] || '')
+            )
+            const optImgs = [0, 1, 2, 3].map((i) =>
+              cleanImageUrl(
+                (typeof rawOpts[i] === 'object' && rawOpts[i] !== null
+                  ? rawOpts[i].image_url || rawOpts[i].image
+                  : '') || rawOptImgs[i] || ''
+              )
+            )
+            return {
+              id: 'new_' + Date.now() + '_' + idx,
+              section_name: item.section || item.section_name || DEFAULT_SECTIONS[0],
+              question_text: item.question || item.question_text || '',
+              question_image_url: cleanImageUrl(item.question_image_url || item.image_url || item.image || item.diagram || ''),
+              options: optTexts,
+              option_images: optImgs,
+              correct_option_index: Number(item.correct_index ?? item.correct_option_index ?? 0),
+              explanation: item.explanation || '',
+              positive_marks: Number(item.positive_marks ?? test?.positive_marks ?? 1),
+              negative_marks: Number(item.negative_marks ?? test?.negative_marks ?? 0.25),
+              order_index: questions.length + idx + 1,
+            }
+          })
 
           setQuestions((prev) => [...prev, ...formatted])
           setHasUnsavedChanges(true)
@@ -461,6 +537,7 @@ export const QuestionManager = () => {
             question_text: qText,
             question_image_url: questionImageUrl,
             options: opts,
+            option_images: ['', '', '', ''],
             correct_option_index: ansIdx,
             explanation,
             positive_marks: test?.positive_marks ?? 1,
@@ -681,9 +758,14 @@ export const QuestionManager = () => {
                         <span className="text-[10px] font-semibold text-emerald-600 bg-emerald-50 px-1.5 py-0.2 rounded border border-emerald-200">
                           Opt {q.correct_option_index + 1}
                         </span>
-                        {q.question_image_url ? (
+                        {q.question_image_url || (q.option_images || []).some(Boolean) ? (
                           <span className="text-[10px] font-semibold text-purple-700 bg-purple-50 px-1.5 py-0.2 rounded border border-purple-200 flex items-center gap-0.5">
-                            <ImageIcon className="h-2.5 w-2.5" /> Diagram
+                            <ImageIcon className="h-2.5 w-2.5" />
+                            {q.question_image_url && (q.option_images || []).some(Boolean)
+                              ? 'Q + Opt Imgs'
+                              : (q.option_images || []).some(Boolean)
+                                ? 'Opt Imgs'
+                                : 'Diagram'}
                           </span>
                         ) : null}
                       </div>
@@ -913,72 +995,176 @@ export const QuestionManager = () => {
                   ) : null}
                 </div>
 
-                {/* 2. 4 Options with Correct Answer Selector */}
+                {/* 2. 4 Options with Correct Answer Selector & Optional Option Images */}
                 <div>
                   <div className="flex items-center justify-between mb-2">
                     <Label className="text-xs font-bold text-gray-800 uppercase tracking-wider">
-                      Options & Correct Answer
+                      Options, Option Images &amp; Correct Answer
                     </Label>
                     <span className="text-[11px] text-emerald-600 font-medium">
                       Click "Mark as Correct" on the right of the right choice
                     </span>
                   </div>
 
-                  <div className="space-y-2.5">
+                  <input
+                    type="file"
+                    ref={optionFileInputRef}
+                    onChange={handleOptionImageFileUpload}
+                    accept="image/*"
+                    className="hidden"
+                  />
+
+                  <div className="space-y-3">
                     {[0, 1, 2, 3].map((optIdx) => {
                       const isCorrect = currentQuestion.correct_option_index === optIdx
                       const optVal = currentQuestion.options?.[optIdx] || ''
+                      const optImgVal = currentQuestion.option_images?.[optIdx] || ''
+                      const isUploadingThisOpt = uploadingOptionIdx === optIdx
 
                       return (
                         <div
                           key={optIdx}
-                          className={`flex items-center gap-2 p-2 rounded-lg border transition-all ${
+                          className={`rounded-lg border p-2.5 space-y-2 transition-all ${
                             isCorrect
                               ? 'border-emerald-500 bg-emerald-50/40 shadow-sm'
                               : 'border-gray-200 bg-white hover:border-gray-300'
                           }`}
                         >
-                          {/* Option Number */}
-                          <span
-                            className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold ${
-                              isCorrect
-                                ? 'bg-emerald-600 text-white'
-                                : 'bg-gray-100 text-gray-600'
-                            }`}
-                          >
-                            {optIdx + 1}
-                          </span>
+                          <div className="flex items-center gap-2">
+                            {/* Option Number */}
+                            <span
+                              className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold shrink-0 ${
+                                isCorrect
+                                  ? 'bg-emerald-600 text-white'
+                                  : 'bg-gray-100 text-gray-600'
+                              }`}
+                            >
+                              {optIdx + 1}
+                            </span>
 
-                          {/* Option Input */}
-                          <Input
-                            value={optVal}
-                            onChange={(e) => updateOptionText(optIdx, e.target.value)}
-                            placeholder={`Enter option ${optIdx + 1}...`}
-                            className="flex-1 border-0 bg-transparent focus-visible:ring-0 text-sm shadow-none font-sans"
-                          />
+                            {/* Option Text Input */}
+                            <Input
+                              value={optVal}
+                              onChange={(e) => updateOptionText(optIdx, e.target.value)}
+                              placeholder={`Enter option ${optIdx + 1} text (optional if image attached)...`}
+                              className="flex-1 border-0 bg-transparent focus-visible:ring-0 text-sm shadow-none font-sans"
+                            />
 
-                          {/* Correct Answer Toggle Button */}
-                          <button
-                            type="button"
-                            onClick={() => updateCurrentQuestion('correct_option_index', optIdx)}
-                            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-bold transition-all ${
-                              isCorrect
-                                ? 'bg-emerald-600 text-white shadow-sm'
-                                : 'border border-gray-200 text-gray-500 hover:border-emerald-400 hover:text-emerald-700 hover:bg-emerald-50'
-                            }`}
-                          >
-                            {isCorrect ? (
-                              <>
-                                <CheckCircle2 className="h-4 w-4" />
-                                <span>Correct Answer</span>
-                              </>
-                            ) : (
-                              <>
-                                <Circle className="h-4 w-4 text-gray-300" />
-                                <span>Mark as Correct</span>
-                              </>
-                            )}
-                          </button>
+                            {/* Correct Answer Toggle Button */}
+                            <button
+                              type="button"
+                              onClick={() => updateCurrentQuestion('correct_option_index', optIdx)}
+                              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-bold transition-all shrink-0 ${
+                                isCorrect
+                                  ? 'bg-emerald-600 text-white shadow-sm'
+                                  : 'border border-gray-200 text-gray-500 hover:border-emerald-400 hover:text-emerald-700 hover:bg-emerald-50'
+                              }`}
+                            >
+                              {isCorrect ? (
+                                <>
+                                  <CheckCircle2 className="h-4 w-4" />
+                                  <span>Correct Answer</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Circle className="h-4 w-4 text-gray-300" />
+                                  <span>Mark as Correct</span>
+                                </>
+                              )}
+                            </button>
+                          </div>
+
+                          {/* Option Image Bar (Link or Upload) */}
+                          <div className="pl-8 space-y-2">
+                            <div className="flex items-center gap-2">
+                              <div className="relative flex-1">
+                                <Input
+                                  value={optImgVal}
+                                  onChange={(e) => updateOptionImage(optIdx, cleanImageUrl(e.target.value))}
+                                  placeholder={`Optional image URL for option ${optIdx + 1} (https://...)`}
+                                  className="h-8 text-xs pr-7 bg-gray-50/70 border-gray-200"
+                                />
+                                {optImgVal ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => updateOptionImage(optIdx, '')}
+                                    className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 p-0.5"
+                                    title="Clear option image"
+                                  >
+                                    <X className="h-3.5 w-3.5" />
+                                  </button>
+                                ) : null}
+                              </div>
+
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                onClick={() => triggerOptionImageUpload(optIdx)}
+                                disabled={uploadingOptionIdx !== null}
+                                className="text-xs h-8 px-2.5 flex items-center gap-1 shrink-0 bg-white border-gray-200 hover:bg-gray-50"
+                              >
+                                {isUploadingThisOpt ? (
+                                  <Spinner size="xs" label="Uploading..." />
+                                ) : (
+                                  <Upload className="h-3 w-3 text-gray-600" />
+                                )}
+                                <span>{isUploadingThisOpt ? 'Uploading...' : 'Option Image'}</span>
+                              </Button>
+                            </div>
+
+                            {optImgVal ? (
+                              <div className="p-2 border border-gray-200 rounded-md bg-gray-50/80 flex items-center justify-between gap-2.5">
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                  <div className="h-12 w-16 bg-white rounded border border-gray-200 flex items-center justify-center p-0.5 shrink-0 overflow-hidden">
+                                    <img
+                                      src={optImgVal}
+                                      alt={`Option ${optIdx + 1} preview`}
+                                      className="max-h-full max-w-full object-contain"
+                                      onError={(e) => {
+                                        e.currentTarget.style.display = 'none'
+                                        if (e.currentTarget.nextSibling) {
+                                          e.currentTarget.nextSibling.style.display = 'flex'
+                                        }
+                                      }}
+                                    />
+                                    <div style={{ display: 'none' }} className="w-full h-full items-center justify-center text-[9px] text-red-500 text-center font-medium">
+                                      Invalid URL
+                                    </div>
+                                  </div>
+                                  <div className="min-w-0">
+                                    <span className="text-[11px] font-semibold text-gray-700 block">
+                                      Option {optIdx + 1} Image Attached
+                                    </span>
+                                    <p className="text-[10px] text-gray-500 truncate max-w-[220px] sm:max-w-xs">
+                                      {optImgVal}
+                                    </p>
+                                  </div>
+                                </div>
+
+                                <div className="flex items-center gap-1 shrink-0">
+                                  <a
+                                    href={optImgVal}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="p-1 text-gray-500 hover:text-blue-600 rounded"
+                                    title="Open image in new tab"
+                                  >
+                                    <ExternalLink className="h-3.5 w-3.5" />
+                                  </a>
+                                  <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="sm"
+                                    onClick={() => updateOptionImage(optIdx, '')}
+                                    className="h-6 text-[11px] px-2 text-red-600 hover:bg-red-50"
+                                  >
+                                    Remove
+                                  </Button>
+                                </div>
+                              </div>
+                            ) : null}
+                          </div>
                         </div>
                       )
                     })}

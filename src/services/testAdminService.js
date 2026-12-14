@@ -225,6 +225,9 @@ export async function saveTestQuestions(testId, questionsList) {
     const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
     const records = questionsList.map((q, idx) => {
       const isNew = !q.id || String(q.id).startsWith('new_') || !uuidRegex.test(String(q.id))
+      const normalizedOptionImages = [0, 1, 2, 3].map((optIdx) =>
+        Array.isArray(q.option_images) ? String(q.option_images[optIdx] || '').trim() : ''
+      )
       const item = {
         id: isNew ? generateUUID() : q.id,
         test_id: testId,
@@ -232,6 +235,7 @@ export async function saveTestQuestions(testId, questionsList) {
         question_text: q.question_text || '',
         question_image_url: q.question_image_url || null,
         options: Array.isArray(q.options) ? q.options : ['', '', '', ''],
+        option_images: normalizedOptionImages,
         correct_option_index: Number(q.correct_option_index) || 0,
         explanation: q.explanation || null,
         order_index: idx + 1,
@@ -245,7 +249,21 @@ export async function saveTestQuestions(testId, questionsList) {
       .from('test_questions')
       .upsert(records)
 
-    if (upsertErr) throw upsertErr
+    if (upsertErr) {
+      if (upsertErr.message?.includes('option_images')) {
+        const hasAnyOptionImage = records.some((r) => r.option_images.some(Boolean))
+        if (hasAnyOptionImage) {
+          throw new Error(
+            "Database column 'option_images' is missing. Please run option_images_migration.sql in your Supabase SQL Editor first."
+          )
+        }
+        const fallbackRecords = records.map(({ option_images, ...rest }) => rest)
+        const { error: retryErr } = await supabase.from('test_questions').upsert(fallbackRecords)
+        if (retryErr) throw retryErr
+      } else {
+        throw upsertErr
+      }
+    }
   }
 
   return true
